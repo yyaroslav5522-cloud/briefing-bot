@@ -144,7 +144,7 @@ def handle_text(state: dict, chat_id, text: str) -> None:
 
     today = datetime.now(settings.TIMEZONE).date()
     previous = state["pending"].get(str(chat_id))
-    lists = list(writers.list_projects().keys())
+    lists = writers.project_names()
 
     parsed = brain.understand(text, today, lists=lists, previous=previous)
 

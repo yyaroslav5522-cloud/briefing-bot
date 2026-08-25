@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["LLM_PROVIDER"] = "off"   # проверяем именно запасной разбор
 
 import answers    # noqa: E402
+import cache      # noqa: E402
 import brain      # noqa: E402
 import readers    # noqa: E402
 import bot        # noqa: E402
@@ -173,6 +174,26 @@ def main() -> int:
     broken = answers.answer(parse("что у меня сегодня"), TODAY)
     expect("Календарь недоступен" in broken, "поломка календаря названа прямо")
     expect("Оплатить аренду" in broken, "задачи при этом показаны")
+
+
+    print("\n13. Память на несколько минут")
+    cache.clear()
+    calls = {"n": 0}
+
+    def counted():
+        calls["n"] += 1
+        saved = cache.get("проба", 60)
+        if saved is not None:
+            return saved
+        return cache.put("проба", {"ok": True, "value": calls["n"]})
+
+    first, second = counted(), counted()
+    expect(first == second, "второй вызов вернул то же самое")
+    expect(second["value"] == 1, "повторного похода в сеть не было")
+    cache.clear()
+    third = counted()
+    expect(third["value"] == 3, "после сброса данные берутся заново")
+    expect(cache.get("проба", 0) is None, "нулевой срок жизни означает «протухло»")
 
     print("\n=== Итог ===")
     if failures:

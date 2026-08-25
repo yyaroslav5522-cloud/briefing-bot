@@ -13,10 +13,13 @@ from datetime import date, datetime, time, timedelta
 
 import requests
 
+import cache
 import settings
 import writers
 
 TIMEOUT = 25
+EVENTS_TTL = 120   # события держим в памяти две минуты
+TASKS_TTL = 120    # задачи тоже
 
 
 # --------------------------------------------------------------------------
@@ -63,6 +66,11 @@ def events(first_day: date, last_day: date) -> dict:
     if not settings.ICLOUD_USERNAME or not settings.ICLOUD_APP_PASSWORD:
         return {"ok": False, "error": "не заданы Apple ID или пароль приложения"}
 
+    key = f"events:{first_day}:{last_day}"
+    saved = cache.get(key, EVENTS_TTL)
+    if saved is not None:
+        return saved
+
     window_start = datetime.combine(first_day, time(0, 0), tzinfo=settings.TIMEZONE)
     window_end = datetime.combine(last_day + timedelta(days=1), time(0, 0), tzinfo=settings.TIMEZONE)
 
@@ -89,7 +97,7 @@ def events(first_day: date, last_day: date) -> dict:
             continue  # один сломанный календарь не должен ронять ответ
 
     found.sort(key=lambda e: (e["start"], e["title"]))
-    return {"ok": True, "events": found}
+    return cache.put(key, {"ok": True, "events": found})
 
 
 def on_day(all_events, day: date):
@@ -167,6 +175,10 @@ def tasks() -> dict:
     if not settings.TICKTICK_ACCESS_TOKEN:
         return {"ok": False, "error": "не задан токен TickTick"}
 
+    saved = cache.get("tasks", TASKS_TTL)
+    if saved is not None:
+        return saved
+
     session = requests.Session()
     session.headers.update({"Authorization": f"Bearer {settings.TICKTICK_ACCESS_TOKEN}",
                             "Accept": "application/json"})
@@ -214,7 +226,7 @@ def tasks() -> dict:
                 "due": _parse_moment(task.get("dueDate"), tz_name),
             })
 
-    return {"ok": True, "tasks": collected}
+    return cache.put("tasks", {"ok": True, "tasks": collected})
 
 
 def work_tasks(all_tasks):

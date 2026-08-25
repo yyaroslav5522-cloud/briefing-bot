@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 import requests
 
+import cache
 import settings
 
 TIMEOUT = 25
@@ -33,16 +34,32 @@ def norm(name: str) -> str:
     return "".join(ch for ch in (name or "").lower() if ch.isalnum())
 
 
-def list_projects() -> dict:
-    """Возвращает {нормализованное имя: id}. Пустой словарь при ошибке."""
+PROJECTS_TTL = 600   # список списков меняется редко
+
+
+def projects_raw() -> list:
+    """Список проектов TickTick. Держим в памяти десять минут."""
+    saved = cache.get("projects", PROJECTS_TTL)
+    if saved is not None:
+        return saved
     try:
         response = requests.get(f"{settings.TICKTICK_BASE}/project",
                                 headers=_ticktick_headers(), timeout=TIMEOUT)
         if response.status_code != 200:
-            return {}
-        return {norm(p.get("name", "")): p.get("id") for p in response.json() if p.get("id")}
+            return []
+        return cache.put("projects", [p for p in response.json() if p.get("id")])
     except (requests.RequestException, ValueError):
-        return {}
+        return []
+
+
+def list_projects() -> dict:
+    """{нормализованное имя: id}. Пустой словарь при ошибке."""
+    return {norm(p.get("name", "")): p.get("id") for p in projects_raw()}
+
+
+def project_names() -> list:
+    """Настоящие названия списков — их показываем нейросети."""
+    return [p.get("name", "") for p in projects_raw() if p.get("name")]
 
 
 def _ticktick_moment(moment: datetime) -> str:
@@ -81,6 +98,7 @@ def create_task(title: str, list_name: str = "", due=None,
     if response.status_code != 200:
         return False, f"TickTick вернул код {response.status_code}: {response.text[:150]}"
 
+    cache.clear()   # чтобы вопрос «что сегодня» сразу увидел новую задачу
     where = list_name if wanted in projects else "Входящие"
     return True, f"Задача создана в «{where}»"
 
@@ -167,6 +185,7 @@ def create_event(title: str, start: datetime, minutes: int = 0, note: str = ""):
     except Exception as exc:
         return False, f"календарь не принял событие ({type(exc).__name__})"
 
+    cache.clear()   # чтобы вопрос про день сразу увидел новую встречу
     try:
         where = str(target.name or "календарь")
     except Exception:
@@ -178,11 +197,18 @@ def create_event(title: str, start: datetime, minutes: int = 0, note: str = ""):
 # Общее подключение к календарю — им пользуется и чтение (readers.py)
 # --------------------------------------------------------------------------
 
+CALENDARS_TTL = 900   # поиск календарей в iCloud — самая долгая операция
+
+
 def dav_calendars():
     """Подключается к iCloud и возвращает список календарей.
 
-    Ошибку не глотает — вызывающий решает, что с ней делать.
+    Само подключение медленное — держим результат в памяти четверть часа.
+    Ошибку не глотает: вызывающий решает, что с ней делать.
     """
+    saved = cache.get("calendars", CALENDARS_TTL)
+    if saved is not None:
+        return saved
     import caldav
 
     client = caldav.DAVClient(url="https://caldav.icloud.com/",
@@ -194,7 +220,7 @@ def dav_calendars():
         client.session.mount("https://", niquests.adapters.HTTPAdapter(disable_http3=True))
     except Exception:
         pass
-    return client.principal().calendars()
+    return cache.put("calendars", client.principal().calendars())
 
 
 def humanize_dav(exc: Exception) -> str:
