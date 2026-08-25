@@ -16,6 +16,7 @@ from datetime import datetime
 
 import requests
 
+import answers
 import brain
 import settings
 import writers
@@ -33,6 +34,12 @@ HELP = (
     "• в пятницу приёмка на Ленина в 11\n"
     "• напомни оплатить аренду до 5 числа, срочно\n"
     "• задача в Чио Чио: согласовать вывеску\n\n"
+    "<b>А ещё можно спрашивать</b>\n"
+    "• что у меня сегодня\n"
+    "• что в четверг\n"
+    "• что по Чио Чио\n"
+    "• когда я свободен завтра\n"
+    "• во сколько встреча с бухгалтером\n\n"
     "Чтобы надиктовать — нажмите микрофон на клавиатуре телефона, "
     "а не кнопку голосового сообщения. Текст будет виден до отправки.\n\n"
     "Если я понял неправильно — просто напишите поправку, "
@@ -140,6 +147,17 @@ def handle_text(state: dict, chat_id, text: str) -> None:
     lists = list(writers.list_projects().keys())
 
     parsed = brain.understand(text, today, lists=lists, previous=previous)
+
+    # Вопрос — отвечаем сразу, ничего не создаём и подтверждения не просим.
+    if parsed.get("kind") == "question":
+        state["pending"].pop(str(chat_id), None)
+        api("sendChatAction", {"chat_id": chat_id, "action": "typing"}, timeout=15)
+        try:
+            send(chat_id, answers.answer(parsed, today))
+        except Exception:
+            log.exception("не смог собрать ответ на вопрос")
+            send(chat_id, "⚠️ Не смог собрать ответ. Попробуйте переспросить.")
+        return
 
     if parsed.get("kind") == "unclear":
         state["pending"][str(chat_id)] = parsed

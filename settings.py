@@ -56,6 +56,36 @@ ICLOUD_APP_PASSWORD = get("ICLOUD_APP_PASSWORD")
 ICLOUD_TARGET_CALENDAR = get("ICLOUD_TARGET_CALENDAR")
 DEFAULT_EVENT_MINUTES = int(get("DEFAULT_EVENT_MINUTES", "60"))
 
+
+# --- Что бот считает вашими рабочими списками ----------------------------
+
+def norm_name(name: str) -> str:
+    """Ключ для сравнения названий: только буквы и цифры, без эмодзи."""
+    return "".join(ch for ch in (name or "").lower() if ch.isalnum())
+
+
+# Списки, о которых бот рассказывает, отвечая «что на сегодня».
+FOCUS_LISTS = [s.strip() for s in get(
+    "FOCUS_LISTS", "Личное, Чио Чио, Спорт-Здоровье, Армия"
+).split(",") if s.strip()]
+FOCUS_KEYS = {norm_name(s) for s in FOCUS_LISTS}
+
+# Списки, которые не запрашиваются вообще.
+NEVER_READ_LISTS = [s.strip() for s in get("NEVER_READ_LISTS", "Пароли").split(",") if s.strip()]
+NEVER_READ_KEYS = {norm_name(s) for s in NEVER_READ_LISTS}
+
+# Доска: список и колонка «в работе» — то, что бот показывает первым,
+# когда вы спрашиваете «что по Чио Чио».
+BOARD_LIST = get("BOARD_LIST", "Чио Чио")
+BOARD_KEY = norm_name(BOARD_LIST)
+BOARD_COLUMN = get("BOARD_COLUMN", "В работе")
+BOARD_COLUMN_KEY = norm_name(BOARD_COLUMN)
+
+# Границы дня для расчёта свободных окон
+DAY_START = get("DAY_START", "09:00")
+DAY_END = get("DAY_END", "21:00")
+FREE_WINDOW_MIN = int(get("FREE_WINDOW_MIN", "60"))
+
 # --- Нейросеть -----------------------------------------------------------
 # gigachat | yandexgpt | off
 LLM_PROVIDER = get("LLM_PROVIDER", "gigachat").lower()

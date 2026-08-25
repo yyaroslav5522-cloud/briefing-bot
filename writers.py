@@ -172,3 +172,33 @@ def create_event(title: str, start: datetime, minutes: int = 0, note: str = ""):
     except Exception:
         where = "календарь"
     return True, f"Событие создано в «{where}»"
+
+
+# --------------------------------------------------------------------------
+# Общее подключение к календарю — им пользуется и чтение (readers.py)
+# --------------------------------------------------------------------------
+
+def dav_calendars():
+    """Подключается к iCloud и возвращает список календарей.
+
+    Ошибку не глотает — вызывающий решает, что с ней делать.
+    """
+    import caldav
+
+    client = caldav.DAVClient(url="https://caldav.icloud.com/",
+                              username=settings.ICLOUD_USERNAME,
+                              password=settings.ICLOUD_APP_PASSWORD)
+    # Запрет QUIC — см. пояснение выше, в create_event.
+    try:
+        import niquests
+        client.session.mount("https://", niquests.adapters.HTTPAdapter(disable_http3=True))
+    except Exception:
+        pass
+    return client.principal().calendars()
+
+
+def humanize_dav(exc: Exception) -> str:
+    text = str(exc)
+    if "401" in text or "Unauthorized" in text:
+        return "Apple не принял пароль приложения — нужен новый"
+    return f"не удалось подключиться к iCloud ({type(exc).__name__})"

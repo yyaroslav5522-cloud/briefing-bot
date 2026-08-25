@@ -48,7 +48,15 @@ SYSTEM_PROMPT = """Ты разбираешь короткие фразы вла�
 Поля:
   kind: "event" если это встреча, приём, созвон, тренировка — то, что занимает
         конкретное время в календаре. "task" если это дело, которое надо
-        сделать. "unclear" если из фразы непонятно главное.
+        сделать. "question" если человек не поручает, а СПРАШИВАЕТ о своих
+        делах. "unclear" если из фразы непонятно главное.
+  ask:  только при kind = "question", одно из:
+        "day"   — что у меня сегодня/завтра/в четверг (дела и встречи дня)
+        "board" — что по проекту или списку (например «что по Чио Чио»)
+        "free"  — когда я свободен, свободные окна
+        "find"  — когда конкретное событие («во сколько встреча с бухгалтером»)
+  query: только при ask = "find" или "board" — что именно искать: название
+         события или название списка.
   title: короткое название, с заглавной буквы, без слов "напомни", "добавь".
   date: "ГГГГ-ММ-ДД" или null, если срок не назван.
   time: "ЧЧ:ММ" в 24-часовом формате или null.
@@ -59,6 +67,8 @@ SYSTEM_PROMPT = """Ты разбираешь короткие фразы вла�
             Иначе null.
 
 Правила:
+  Вопрос отличается от поручения: «что у меня сегодня» — вопрос,
+  «завтра встреча в 15» — поручение. Сомневаешься — это поручение.
   Для события время обязательно. Если время не названо — kind = "unclear".
   Для задачи время не обязательно.
   "в три", "в 3" при разговоре о делах означает 15:00, а не 3 ночи.
@@ -139,10 +149,52 @@ def _extract_json(raw: str):
 # Запасной разбор правилами
 # --------------------------------------------------------------------------
 
+QUESTION_MARKERS = ("что у меня", "что на сегодня", "что сегодня", "что завтра",
+                    "что по ", "какие задачи", "какие дела", "какие встречи",
+                    "когда я свободен", "когда свободен", "свободное время",
+                    "свободные окна", "есть окна", "во сколько", "когда ",
+                    "покажи", "статус ", "как дела с ", "что там по ")
+
+FREE_MARKERS = ("свободен", "свободное время", "свободн", "окна", "окно")
+BOARD_MARKERS = ("что по ", "как дела с ", "статус ", "что там по ")
+
+
+def _detect_question(lowered: str, result: dict) -> bool:
+    """Отличает вопрос от поручения. Возвращает True, если это вопрос."""
+    stripped = lowered.strip()
+    # Фраза, начинающаяся со «что», почти всегда вопрос: поручения так
+    # не формулируют. Остальное ловим по характерным оборотам.
+    looks_like = (stripped.endswith("?")
+                  or stripped.startswith("что ")
+                  or any(m in lowered for m in QUESTION_MARKERS))
+    if not looks_like:
+        return False
+
+    result["kind"] = "question"
+    if any(m in lowered for m in FREE_MARKERS):
+        result["ask"] = "free"
+    elif any(m in lowered for m in BOARD_MARKERS):
+        result["ask"] = "board"
+        for marker in BOARD_MARKERS:
+            if marker in lowered:
+                result["query"] = lowered.split(marker, 1)[1].strip(" ?.!").strip()
+                break
+    elif "во сколько" in lowered or stripped.startswith("когда "):
+        result["ask"] = "find"
+        for marker in ("во сколько", "когда"):
+            if marker in lowered:
+                result["query"] = lowered.split(marker, 1)[1].strip(" ?.!").strip()
+                break
+    else:
+        result["ask"] = "day"
+    return True
+
+
 def _rule_based(text: str, today: date) -> dict:
     lowered = " " + text.lower().replace("ё", "е") + " "
     result = {"kind": "task", "title": text.strip(), "date": None, "time": None,
               "duration_min": None, "list": None, "priority": None,
+              "ask": None, "query": None,
               "question": None, "source": "правила"}
 
     # --- дата ---
@@ -171,6 +223,10 @@ def _rule_based(text: str, today: date) -> dict:
             when = None
     if when:
         result["date"] = when.isoformat()
+
+    # --- вопрос или поручение ---
+    if _detect_question(lowered, result):
+        return result
 
     # --- время ---
     match = re.search(r"\bв\s+(\d{1,2})[:.](\d{2})", lowered)
@@ -284,13 +340,16 @@ def understand(text: str, today: date, lists=None, previous=None) -> dict:
         return fallback
 
     parsed = _extract_json(raw)
-    if not parsed or not parsed.get("title"):
+    if not parsed or (not parsed.get("title") and parsed.get("kind") != "question"):
         fallback["source"] = "правила (нейросеть ответила невнятно)"
         return fallback
 
     parsed.setdefault("kind", "task")
-    for field in ("date", "time", "duration_min", "list", "priority", "question"):
+    for field in ("date", "time", "duration_min", "list", "priority", "question",
+                  "ask", "query"):
         parsed.setdefault(field, None)
+    if parsed["kind"] == "question" and not parsed.get("ask"):
+        parsed["ask"] = "day"
     parsed["source"] = "нейросеть"
     return parsed
 

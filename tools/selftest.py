@@ -7,13 +7,15 @@ from __future__ import annotations
 
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ["LLM_PROVIDER"] = "off"   # проверяем именно запасной разбор
 
+import answers    # noqa: E402
 import brain      # noqa: E402
+import readers    # noqa: E402
 import bot        # noqa: E402
 import settings   # noqa: E402
 import writers    # noqa: E402
@@ -99,6 +101,78 @@ def main() -> int:
     print("\n9. Приоритеты TickTick")
     expect(writers.PRIORITY_BY_NAME["высокий"] == 5, "высокий = 5")
     expect(writers.PRIORITY_BY_NAME["нет"] == 0, "нет = 0")
+
+
+    print("\n10. Вопрос или поручение")
+    expect(parse("что у меня сегодня")["kind"] == "question", "«что у меня сегодня» — вопрос")
+    expect(parse("что у меня сегодня")["ask"] == "day", "тип вопроса: день")
+    expect(parse("что в четверг")["ask"] == "day", "«что в четверг» — день")
+    expect(parse("что в четверг")["date"] == "2026-08-27", "четверг вычислен верно")
+    q = parse("что по Чио Чио")
+    expect(q["kind"] == "question" and q["ask"] == "board", "«что по Чио Чио» — доска")
+    expect("чио" in (q.get("query") or "").lower(), f"название списка вытащено ({q.get('query')!r})")
+    expect(parse("когда я свободен завтра")["ask"] == "free", "«когда свободен» — окна")
+    f = parse("во сколько встреча с бухгалтером")
+    expect(f["ask"] == "find", "«во сколько ...» — поиск")
+    expect("бухгалтер" in (f.get("query") or ""), f"что искать вытащено ({f.get('query')!r})")
+    expect(parse("завтра в 15 встреча с бухгалтером")["kind"] == "event", "поручение осталось поручением")
+    expect(parse("купить корм")["kind"] == "task", "простая задача не стала вопросом")
+
+    print("\n11. Ответы на вопросы (данные подставные, сеть не нужна)")
+
+    def dt(day, hour, minute=0):
+        return datetime.combine(day, time(hour, minute), tzinfo=settings.TIMEZONE)
+
+    readers.events = lambda a, b: {"ok": True, "events": [
+        {"title": "Планёрка управляющих", "start": dt(TODAY, 9, 30), "end": dt(TODAY, 11, 0), "all_day": False},
+        {"title": "Приёмка на Ленина", "start": dt(TODAY, 15, 0), "end": dt(TODAY, 16, 0), "all_day": False},
+        {"title": "Встреча с бухгалтером", "start": dt(TODAY + timedelta(days=3), 15, 0),
+         "end": dt(TODAY + timedelta(days=3), 16, 0), "all_day": False},
+    ]}
+    readers.tasks = lambda: {"ok": True, "tasks": [
+        {"id": "a", "project": "Чио Чио", "column": "В работе", "sort_order": 10,
+         "title": "Согласовать вывеску", "priority": 3, "due": dt(TODAY, 12)},
+        {"id": "b", "project": "Чио Чио", "column": "В работе", "sort_order": 20,
+         "title": "Нанять управляющего", "priority": 0, "due": None},
+        {"id": "c", "project": "Чио Чио", "column": "Бэклог", "sort_order": 30,
+         "title": "Открыть 5-ю точку", "priority": 5, "due": dt(TODAY - timedelta(days=100), 12)},
+        {"id": "d", "project": "Личное", "column": "", "sort_order": 0,
+         "title": "Оплатить аренду", "priority": 5, "due": dt(TODAY, 12)},
+        {"id": "e", "project": "Саморазвитие", "column": "", "sort_order": 0,
+         "title": "Прочитать книгу", "priority": 5, "due": dt(TODAY, 12)},
+    ]}
+
+    day_text = answers.answer(parse("что у меня сегодня"), TODAY)
+    print("- " * 28); print(day_text); print("- " * 28)
+    expect("09:30" in day_text, "встречи с временами")
+    expect("Свободно:" in day_text, "свободные окна показаны")
+    expect("Оплатить аренду" in day_text, "задача на сегодня в ответе")
+    expect("Прочитать книгу" not in day_text, "список вне рабочих не попал в ответ")
+    expect("Просрочено: 1" in day_text, "просрочка посчитана")
+
+    board_text = answers.answer(parse("что по Чио Чио"), TODAY)
+    print("- " * 28); print(board_text); print("- " * 28)
+    expect("В работе (2)" in board_text, "колонка «В работе» и её размер")
+    expect(board_text.index("Согласовать вывеску") < board_text.index("Нанять управляющего"),
+           "порядок как на доске")
+    expect("Открыть 5-ю точку" not in board_text.split("Всего")[0], "бэклог не лезет в ответ")
+    expect("Всего в списке: 3" in board_text, "итог по списку")
+
+    free_text = answers.answer(parse("когда я свободен сегодня"), TODAY)
+    print("- " * 28); print(free_text); print("- " * 28)
+    expect("11:00" in free_text and "15:00" in free_text, "окно между встречами")
+    expect("4 ч" in free_text, "длительность окна словами")
+
+    find_text = answers.answer(parse("во сколько встреча с бухгалтером"), TODAY)
+    print("- " * 28); print(find_text); print("- " * 28)
+    expect("15:00" in find_text, "время найденного события")
+    expect("етверг" in find_text, "день недели назван")
+
+    print("\n12. Источник недоступен — ответ всё равно приходит")
+    readers.events = lambda a, b: {"ok": False, "error": "Apple не принял пароль приложения"}
+    broken = answers.answer(parse("что у меня сегодня"), TODAY)
+    expect("Календарь недоступен" in broken, "поломка календаря названа прямо")
+    expect("Оплатить аренду" in broken, "задачи при этом показаны")
 
     print("\n=== Итог ===")
     if failures:
