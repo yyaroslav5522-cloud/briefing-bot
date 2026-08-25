@@ -133,6 +133,14 @@ def create_event(title: str, start: datetime, minutes: int = 0, note: str = ""):
         client = caldav.DAVClient(url="https://caldav.icloud.com/",
                                   username=settings.ICLOUD_USERNAME,
                                   password=settings.ICLOUD_APP_PASSWORD)
+        # Библиотека caldav внутри использует niquests, а тот сначала пробует
+        # HTTP/3 поверх QUIC — это UDP, и у многих хостингов порт закрыт.
+        # Попытка падает с SSLError, не откатываясь на обычный TLS. Запрещаем.
+        try:
+            import niquests
+            client.session.mount("https://", niquests.adapters.HTTPAdapter(disable_http3=True))
+        except Exception:
+            pass
         calendars = client.principal().calendars()
     except Exception as exc:
         text = str(exc)
